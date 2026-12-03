@@ -7086,9 +7086,8 @@ async def _send_telethon_payload(
 ):
     """Unified single-message sender supporting Text, Photo, Video, Animation/GIF, Document.
 
-    Bulletproof: media captions are sent WITHOUT formatting entities (Telegram rejects
-    custom-font/bold/italic/blockquote on photo/video captions). The photo always goes
-    through with plain caption text. Text-only messages try entities then fall back to plain.
+    Styles-first: bold, italic, blockquote, quotes, custom fonts, premium emojis all render.
+    On any entity/premium error it falls back gracefully — but the photo/caption ALWAYS sends.
     """
     from io import BytesIO
     if flags is None:
@@ -7096,7 +7095,7 @@ async def _send_telethon_payload(
 
     strip_ce = bool(flags.get("strip_custom_emoji", False))
 
-    # Clone entities safely for text-only messages
+    # Clone entities safely
     try:
         ents_full = _clone_entities(tele_entities, strip_custom_emoji=strip_ce)
     except Exception:
@@ -7119,12 +7118,12 @@ async def _send_telethon_payload(
     }
     media_name = file_name or (os.path.basename(photo_path) if photo_path else None) or default_names.get(msg_type, "media.bin")
 
-    async def _send_media_once(cap_text):
-        """Send media with PLAIN caption — never formatting entities. Always works."""
+    async def _send_media_once(cap_text, cap_ents):
         bio = BytesIO(raw_bytes)
         bio.name = media_name
         kw = {
             "caption": cap_text or None,
+            "formatting_entities": cap_ents,
             "force_document": (msg_type == "document"),
         }
         if msg_type in ("video", "animation"):
@@ -7145,41 +7144,58 @@ async def _send_telethon_payload(
             await client.send_message(target, t_val, **kw)
 
     if is_media and raw_bytes:
-        # MEDIA: send with plain caption only — no formatting entities ever.
+        # ── MEDIA: send with FULL formatting entities first (styles render) ──
         if not flags.get("force_caption_split"):
             try:
-                await _send_media_once(text or "")
+                await _send_media_once(text or "", ents_full)
                 return
             except FloodWaitError:
                 raise
-            except Exception:
-                # Last resort: send media with no caption at all
+            except Exception as ex:
+                err_u = str(ex).upper()
+                # Premium emoji needs Pro account: strip only custom emoji, keep other styles
+                if "PREMIUM_ACCOUNT_REQUIRED" in err_u and not strip_ce:
+                    try:
+                        ents_no_ce = _clone_entities(tele_entities, strip_custom_emoji=True)
+                        await _send_media_once(text or "", ents_no_ce)
+                        return
+                    except Exception:
+                        pass
+                # Any entity/offset error: retry with plain caption (styles lost, photo sends)
                 try:
-                    await _send_media_once(None)
+                    await _send_media_once(text or "", None)
                     return
                 except Exception:
-                    raise
+                    # Last resort: media with no caption at all
+                    try:
+                        await _send_media_once(None)
+                        return
+                    except Exception:
+                        raise
 
         # Caption split path (caption too long)
         try:
-            parts = split_message(text or "", None, MAX_CAPTION_LEN)
+            parts = split_message(text or "", ents_full, MAX_CAPTION_LEN)
         except Exception:
             parts = [(text or "", None)]
 
-        first_text = parts[0][0]
+        first_text, first_ents = parts[0]
         try:
-            await _send_media_once(first_text)
+            await _send_media_once(first_text, first_ents)
         except Exception:
-            await _send_media_once(None)
-        for (t, _) in parts[1:]:
+            try:
+                await _send_media_once(first_text, None)
+            except Exception:
+                await _send_media_once(None)
+        for (t, e) in parts[1:]:
             if t:
                 try:
-                    await _send_text_once(t, None)
+                    await _send_text_once(t, e)
                 except Exception:
                     await _send_text_once(t, None)
         return
 
-    # Text only
+    # ── TEXT ONLY: try entities, fall back to plain ──
     try:
         parts = split_message(text or "", ents_full, MAX_TEXT_LEN)
     except Exception:

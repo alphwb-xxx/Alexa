@@ -7150,6 +7150,7 @@ async def _send_telethon_payload(
             bio2.name = media_name
             kw.pop("force_document", None)
             kw.pop("supports_streaming", None)
+            kw.pop("formatting_entities", None)  # always strip formatting on fallback
             await client.send_file(target, bio2, **kw)
 
     async def _send_text_once(t_val, t_ents, rto=None):
@@ -10010,7 +10011,7 @@ async def _execute_mk_group_ads(cb: CallbackQuery, uid: int):
                     break
                 except Exception as ex:
                     err_u = str(ex).upper()
-                    if attempt == 0 and ("INVALID" in err_u or "CHANNEL_INVALID" in err_u or "PEER_ID_INVALID" in err_u):
+                    if attempt == 0 and ("INVALID" in err_u or "CHANNEL_INVALID" in err_u or "PEER_ID_INVALID" in err_u) and not any(k in err_u for k in ("ENTITY", "OFFSET", "INVALID_ENTITY", "MESSAGE_ENTITY")):
                         try:
                             peer = await client.get_entity(g.get("username") or (PeerChannel(gid) if kind == "channel" else PeerChat(gid)))
                             continue
@@ -10228,7 +10229,7 @@ async def _run_auto_ga_round(bot: Bot, uid: int) -> tuple[str, int, int, int]:
                     break
                 except Exception as ex:
                     err_u = str(ex).upper()
-                    if attempt == 0 and ("INVALID" in err_u or "CHANNEL_INVALID" in err_u or "PEER_ID_INVALID" in err_u):
+                    if attempt == 0 and ("INVALID" in err_u or "CHANNEL_INVALID" in err_u or "PEER_ID_INVALID" in err_u) and not any(k in err_u for k in ("ENTITY", "OFFSET", "INVALID_ENTITY", "MESSAGE_ENTITY")):
                         try:
                             peer = await client.get_entity(g.get("username") or (PeerChannel(gid) if kind == "channel" else PeerChat(gid)))
                             continue
@@ -12123,7 +12124,7 @@ async def _execute_mk_channel_ads(cb: CallbackQuery, uid: int):
                     break
                 except Exception as ex:
                     err_u = str(ex).upper()
-                    if attempt == 0 and ("INVALID" in err_u or "CHANNEL_INVALID" in err_u or "PEER_ID_INVALID" in err_u):
+                    if attempt == 0 and ("INVALID" in err_u or "CHANNEL_INVALID" in err_u or "PEER_ID_INVALID" in err_u) and not any(k in err_u for k in ("ENTITY", "OFFSET", "INVALID_ENTITY", "MESSAGE_ENTITY")):
                         try:
                             peer = await client.get_entity(c.get("username") or InputPeerChannel(cid, ah))
                             continue
@@ -12333,7 +12334,7 @@ async def _run_auto_ca_round(bot: Bot, uid: int) -> tuple[str, int, int, int]:
                     break
                 except Exception as ex:
                     err_u = str(ex).upper()
-                    if attempt == 0 and ("INVALID" in err_u or "CHANNEL_INVALID" in err_u or "PEER_ID_INVALID" in err_u):
+                    if attempt == 0 and ("INVALID" in err_u or "CHANNEL_INVALID" in err_u or "PEER_ID_INVALID" in err_u) and not any(k in err_u for k in ("ENTITY", "OFFSET", "INVALID_ENTITY", "MESSAGE_ENTITY")):
                         try:
                             peer = await client.get_entity(c.get("username") or InputPeerChannel(cid, ah))
                             continue

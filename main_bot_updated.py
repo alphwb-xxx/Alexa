@@ -147,9 +147,9 @@ INSTANCE_LOCK_TTL = 90
 # 0 = UNLIMITED (default). Raise it only if you want a cap, e.g. 100.
 MAX_DAILY_COLD_DMS = 0         # ON-REQ-DM / Join-Request DM campaigns
 MAX_PEER_FLOOD_RETRIES = 5     # retry a PeerFlood'd user this many times before skipping
-MAX_DAILY_GROUP_POSTS = 400    # Group Ads posts
-MIN_DM_DELAY = 4.0             # seconds between two cold DMs (jitter added)
-MIN_GROUP_DELAY = 4.0          # seconds between two group posts (jitter added)
+MAX_DAILY_GROUP_POSTS = 0    # Group Ads posts — 0 = UNLIMITED (no daily cap)
+MIN_DM_DELAY = 1.0           # seconds between two cold DMs (jitter added)
+MIN_GROUP_DELAY = 1.0        # seconds between two group posts (jitter added)
 MAX_AUTO_REPLY_RESTORE = 40    # how many user sessions to reconnect on boot
 
 dp = Dispatcher()
@@ -4571,8 +4571,8 @@ async def cmd_doctor(msg):
             f"<b>Active leases:</b> <code>{len(_USER_CLIENT_LEASES)}</code>\n"
             f"{emo('gem','💎')} <b>Saved sessions:</b> <code>{sum(1 for u in load_users().values() if isinstance(u, dict) and u.get('session'))}</code>\n"
             f"{emo('chart','📊')} <b>Cold DM limit:</b> <code>{get_cold_dm_limit()}</code> per account\n"
-            f"{emo('chart','📊')} <b>Cold DMs today:</b> <code>{sum(v for k, v in (counters.get('counts') or {}).items() if k.endswith(':cold_dm'))}</code> / {MAX_DAILY_COLD_DMS} per account\n"
-            f"{emo('rocket','🚀')} <b>Group posts today:</b> <code>{sum(v for k, v in (counters.get('counts') or {}).items() if k.endswith(':group_post'))}</code> / {MAX_DAILY_GROUP_POSTS} per account\n"
+            f"{emo('chart','📊')} <b>Cold DMs today:</b> <code>{sum(v for k, v in (counters.get('counts') or {}).items() if k.endswith(':cold_dm'))}</code> / {get_cold_dm_limit() if get_cold_dm_limit() > 0 else 'Unlimited'} per account\n"
+            f"{emo('rocket','🚀')} <b>Group posts today:</b> <code>{sum(v for k, v in (counters.get('counts') or {}).items() if k.endswith(':group_post'))}</code> / {MAX_DAILY_GROUP_POSTS if MAX_DAILY_GROUP_POSTS > 0 else 'Unlimited'} per account\n"
             f"{emo('gear','⚙️')} <b>MTProto lookup:</b> {'ENABLED' if (BOT_API_ID and BOT_API_HASH) else 'DISABLED (Bot API fallback)'}\n"
             f"{SEP}\n{emo('fire','🚨')} <b>Only ONE copy of this bot may run at a time.</b>"
         )
@@ -8908,30 +8908,18 @@ async def cb_master_control(cb: CallbackQuery):
 # ════════════════════════════════════════════════════════════════════════════
 #  AD FOOTER — appended to every Group / Channel ad message (NOT advance promo)
 # ════════════════════════════════════════════════════════════════════════════
-AD_FOOTER_TEXT = f"\n\nThis ad is sent by @{BOT_USERNAME}"
-AD_FOOTER_EMOJI_ID = 5350511055804065416  # premium star emoji
+AD_FOOTER_TEXT = "\n\nthis msg sent via @tdx_info"
+AD_FOOTER_EMOJI_ID = None  # plain text only — no premium emoji, no star suffix
 
 
 def prepare_ad_payload(uid: int, text: str, raw_ents: list):
-    """Append the 'This ad is sent by @bot' footer to an ad message.
+    """Append the 'this msg sent via @tdx_info' footer to an ad message.
 
-    Premium (Pro) users get a premium custom-emoji suffix; free users get plain
-    text only (no emoji tag). Returns (footer_text, footer_entities) where
-    entities is a list of raw entity dicts ready for Telethon.
+    Same plain footer for every user (Free & Pro) — no premium emoji, no star.
+    Returns (footer_text, footer_entities) ready for Telethon.
     """
-    premium = is_pro(uid)
     ents = [dict(e) for e in (raw_ents or [])]
-    footer = AD_FOOTER_TEXT
-    if premium:
-        footer += " ⭐"  # placeholder char replaced by the premium custom emoji
-        emoji_offset = utf16_len(text) + utf16_len(AD_FOOTER_TEXT)
-        ents.append({
-            "type": "custom_emoji",
-            "offset": emoji_offset,
-            "length": 1,
-            "custom_emoji_id": str(AD_FOOTER_EMOJI_ID),
-        })
-    return text + footer, ents
+    return text + AD_FOOTER_TEXT, ents
 
 
 # ── MARKETING HUB (GROUP ADS — UNLIMITED 1000+ GROUPS, FULL AUTO SCHEDULER & CHANNEL ADS) ──
@@ -9258,18 +9246,18 @@ def _describe_gap_cfg(auto: dict) -> str:
     return f"Every {_format_duration_human(auto.get('interval_sec', 3600))}"
 
 def _mk_speed_label(delay: float) -> str:
-    if delay <= 5.0:
-        return "Safe (5s)"
-    if delay <= 10.0:
-        return "Safer (10s)"
-    return "Slowest (20s)"
+    if delay <= 1.0:
+        return "Fast (1s)"
+    if delay <= 2.0:
+        return "Faster (2s)"
+    return "Fastest (3s)"
 
 def _mk_next_delay(delay: float) -> float:
-    if delay <= 5.0:
-        return 10.0
-    if delay <= 10.0:
-        return 20.0
-    return 5.0
+    if delay <= 1.0:
+        return 2.0
+    if delay <= 2.0:
+        return 3.0
+    return 1.0
 
 def _parse_group_link_tokens(raw_text: str) -> list:
     """Split user input into clean group link / username / ID tokens."""
@@ -9290,7 +9278,7 @@ def kb_marketing_hub(uid):
     return _kb(
         [ibtn("Group Ads", callback_data="mk:gads", style="success", icon=ACC["rocket"]),
          ibtn("Channel Ads", callback_data="mk:cads", style="primary", icon=BTN["channel"])],
-        [ibtn("Advance Ads", callback_data="mk:adv", style="success", icon=ACC["rocket"])],
+        [ibtn("Advance Ads", callback_data="mk:adv", style="success", icon=ACC["star"])],
         [ibtn("Back to Main Menu", callback_data="main_menu", style="primary", icon=ACC["back"])],
     )
 
@@ -11650,7 +11638,7 @@ def build_mk_cads_panel(uid):
         f"• <b>Schedule:</b> <code>{_describe_start_cfg(auto)}</code> → <code>{_describe_stop_cfg(auto)}</code>\n"
         f"• <b>Gap:</b> <code>{_describe_gap_cfg(auto)}</code> · <b>Auto Rounds:</b> <code>{auto.get('rounds_done', 0)}</code>\n{SEP}\n"
         f"{ad_block}\n{SEP}\n"
-        f"{emo('gem','💎')} <b>Every message carries: This ad is sent by @{BOT_USERNAME} (premium emoji for Pro users).</b>"
+        f"{emo('gem','💎')} <b>Every message carries: this msg sent via @tdx_info</b>"
     )
 
 def build_mk_cads_auto(uid):
@@ -11761,7 +11749,7 @@ def build_mk_cads_setmsg_prompt():
         f"• <b>Quote &amp; Small Expandable Quote</b> fully preserved\n"
         f"• <b>Bold, Italic, Underline, Spoiler, Hyperlinks</b> all supported\n{SEP}\n"
         f"{emo('rocket','🚀')} <b>Send your ad message now:</b>\n{SEP}\n"
-        f"{emo('check2','🔐')} <b>Note: every sent message will carry</b> <i>This ad is sent by @{BOT_USERNAME}</i> <b>(with premium emoji if you have Pro).</b>"
+        f"{emo('check2','🔐')} <b>Note: every sent message will carry</b> <i>this msg sent via @tdx_info</i>"
     )
 
 def build_mk_cads_list(channels: list, page: int = 0, per_page: int = 15):
@@ -12973,8 +12961,8 @@ async def main():
         _SUPERVISOR_TASK = asyncio.create_task(_supervisor_loop(bot))
         print(f"🤖 Bot running as @{me.username}  (id={me.id})")
         print(f"🛡  Single-instance lock : {INSTANCE_LOCK_FILE} (pid={os.getpid()})")
-        print(f"🛡  Daily cold-DM quota  : {MAX_DAILY_COLD_DMS} per account")
-        print(f"🛡  Daily group-post cap : {MAX_DAILY_GROUP_POSTS} per account")
+        print(f"🛡  Daily cold-DM quota  : {MAX_DAILY_COLD_DMS if MAX_DAILY_COLD_DMS > 0 else 'Unlimited'} per account")
+        print(f"🛡  Daily group-post cap : {MAX_DAILY_GROUP_POSTS if MAX_DAILY_GROUP_POSTS > 0 else 'Unlimited'} per account")
         print(f"🛡  DM / group pacing    : {MIN_DM_DELAY}s / {MIN_GROUP_DELAY}s (+ jitter)")
         if not (BOT_API_ID and BOT_API_HASH):
             print("⚠️  BOT_API_ID / BOT_API_HASH not set - MTProto username lookup disabled.")

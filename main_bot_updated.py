@@ -7092,7 +7092,8 @@ async def _send_telethon_payload(
     """Unified single-message sender supporting Text, Photo, Video, Animation/GIF, Document.
 
     Styles-first: bold, italic, blockquote, quotes, custom fonts, premium emojis all render.
-    On any entity/premium error it falls back gracefully — but the photo/caption ALWAYS sends.
+    NEVER raises (except FloodWaitError for rate limiting). Returns (ok: bool, error: str|None).
+    The photo/caption ALWAYS sends — entities are stripped on any error.
     """
     from io import BytesIO
     if flags is None:
@@ -7135,7 +7136,10 @@ async def _send_telethon_payload(
             kw["supports_streaming"] = True
         if reply_to:
             kw["reply_to"] = reply_to
-        await client.send_file(target, bio, **kw)
+        try:
+            await client.send_file(target, bio, **kw)
+        except Exception as ex:
+            raise RuntimeError("send_file_failed: " + str(ex)[:100])
 
     async def _send_text_once(t_val, t_ents, rto=None):
         kw = {"formatting_entities": t_ents}
@@ -7153,30 +7157,21 @@ async def _send_telethon_payload(
         if not flags.get("force_caption_split"):
             try:
                 await _send_media_once(text or "", ents_full)
-                return
+                return True, None
             except FloodWaitError:
                 raise
-            except Exception as ex:
-                err_u = str(ex).upper()
-                # Premium emoji needs Pro account: strip only custom emoji, keep other styles
-                if "PREMIUM_ACCOUNT_REQUIRED" in err_u and not strip_ce:
-                    try:
-                        ents_no_ce = _clone_entities(tele_entities, strip_custom_emoji=True)
-                        await _send_media_once(text or "", ents_no_ce)
-                        return
-                    except Exception:
-                        pass
-                # Any entity/offset error: retry with plain caption (styles lost, photo sends)
+            except Exception:
+                # Any error: retry with plain caption (styles lost, photo sends)
                 try:
                     await _send_media_once(text or "", None)
-                    return
+                    return True, None
                 except Exception:
                     # Last resort: media with no caption at all
                     try:
                         await _send_media_once(None)
-                        return
-                    except Exception:
-                        raise
+                        return True, None
+                    except Exception as ex2:
+                        return False, str(ex2)[:120]
 
         # Caption split path (caption too long)
         try:
@@ -7187,18 +7182,34 @@ async def _send_telethon_payload(
         first_text, first_ents = parts[0]
         try:
             await _send_media_once(first_text, first_ents)
+        except FloodWaitError:
+            raise
         except Exception:
             try:
                 await _send_media_once(first_text, None)
+            except FloodWaitError:
+                raise
             except Exception:
-                await _send_media_once(None)
+                try:
+                    await _send_media_once(None)
+                except FloodWaitError:
+                    raise
+                except Exception as ex2:
+                    return False, str(ex2)[:120]
         for (t, e) in parts[1:]:
             if t:
                 try:
                     await _send_text_once(t, e)
+                except FloodWaitError:
+                    raise
                 except Exception:
-                    await _send_text_once(t, None)
-        return
+                    try:
+                        await _send_text_once(t, None)
+                    except FloodWaitError:
+                        raise
+                    except Exception as ex2:
+                        return False, str(ex2)[:120]
+        return True, None
 
     # ── TEXT ONLY: try entities, fall back to plain ──
     try:
@@ -7215,7 +7226,13 @@ async def _send_telethon_payload(
         except FloodWaitError:
             raise
         except Exception:
-            await _send_text_once(t, None, rto=rto)
+            try:
+                await _send_text_once(t, None, rto=rto)
+            except FloodWaitError:
+                raise
+            except Exception as ex2:
+                return False, str(ex2)[:120]
+    return True, None
 
 async def stop_auto_reply(uid: int, disable_flag: bool = False):
     uid = int(uid)
@@ -7790,7 +7807,7 @@ async def _execute_cm_message_send(cb: CallbackQuery, uid: int, bot: Bot):
             ok_one = False
             for attempt in range(2):
                 try:
-                    await _send_telethon_payload(
+                    ok, err = await _send_telethon_payload(
                         client,
                         peer,
                         msg_type,
@@ -7800,9 +7817,15 @@ async def _execute_cm_message_send(cb: CallbackQuery, uid: int, bot: Bot):
                         file_name=file_name,
                         flags=flags,
                     )
-                    ok_one = True
-                    peer_flood_streak = 0
-                    break
+                    if ok:
+                        ok_one = True
+                        peer_flood_streak = 0
+                        break
+                    else:
+                        err_u = str(err or "").upper()
+                        if "PEER_FLOOD" in err_u:
+                            peer_flood_streak += 1
+                        break
                 except FloodWaitError as fw:
                     wait_s = min(int(fw.seconds) + 1, 60)
                     await asyncio.sleep(wait_s)
@@ -9993,7 +10016,7 @@ async def _execute_mk_group_ads(cb: CallbackQuery, uid: int):
                 if uid in MK_GA_STOP:
                     break
                 try:
-                    await _send_telethon_payload(
+                    ok, err = await _send_telethon_payload(
                         client,
                         peer,
                         msg_type,
@@ -10003,8 +10026,19 @@ async def _execute_mk_group_ads(cb: CallbackQuery, uid: int):
                         file_name=file_name,
                         flags=flags,
                     )
-                    ok_one = True
-                    break
+                    if ok:
+                        ok_one = True
+                        break
+                    else:
+                        err_u = str(err or "").upper()
+                        if any(k in err_u for k in ("CHAT_WRITE_FORBIDDEN", "CHANNEL_PRIVATE", "USER_PRIVACY_RESTRICTED", "INPUT_USER_DEACTIVATED", "USER_IS_BLOCKED")):
+                            try:
+                                cfgx = get_group_ads_cfg(uid)
+                                cfgx["auto"]["last_error"] = err_u.capitalize().replace("_", " ")[:120]
+                                save_group_ads_cfg(uid, cfgx)
+                            except Exception:
+                                pass
+                        break
                 except FloodWaitError as fw:
                     wait_s = min(int(fw.seconds) + 1, 60)
                     for _ in range(wait_s):
@@ -10022,7 +10056,6 @@ async def _execute_mk_group_ads(cb: CallbackQuery, uid: int):
                             continue
                         except Exception:
                             break
-                    # Permission / access errors: log and skip this group
                     if any(k in err_u for k in ("CHAT_WRITE_FORBIDDEN", "CHANNEL_PRIVATE", "USER_PRIVACY_RESTRICTED", "INPUT_USER_DEACTIVATED", "USER_IS_BLOCKED")):
                         try:
                             cfgx = get_group_ads_cfg(uid)
@@ -10220,7 +10253,7 @@ async def _run_auto_ga_round(bot: Bot, uid: int) -> tuple[str, int, int, int]:
                 if load_settings()["paused"] or is_user_paused(uid) or uid in MK_GA_STOP:
                     break
                 try:
-                    await _send_telethon_payload(
+                    ok, err = await _send_telethon_payload(
                         client,
                         peer,
                         msg_type,
@@ -10230,8 +10263,19 @@ async def _run_auto_ga_round(bot: Bot, uid: int) -> tuple[str, int, int, int]:
                         file_name=file_name,
                         flags=flags,
                     )
-                    ok_one = True
-                    break
+                    if ok:
+                        ok_one = True
+                        break
+                    else:
+                        err_u = str(err or "").upper()
+                        if any(k in err_u for k in ("CHAT_WRITE_FORBIDDEN", "CHANNEL_PRIVATE", "USER_PRIVACY_RESTRICTED", "INPUT_USER_DEACTIVATED", "USER_IS_BLOCKED")):
+                            try:
+                                cfgx = get_group_ads_cfg(uid)
+                                cfgx["auto"]["last_error"] = err_u.capitalize().replace("_", " ")[:120]
+                                save_group_ads_cfg(uid, cfgx)
+                            except Exception:
+                                pass
+                        break
                 except FloodWaitError as fw:
                     wait_s = min(int(fw.seconds) + 1, 60)
                     for _ in range(wait_s):
@@ -10249,7 +10293,6 @@ async def _run_auto_ga_round(bot: Bot, uid: int) -> tuple[str, int, int, int]:
                             continue
                         except Exception:
                             break
-                    # Permission / access errors: log and skip this group
                     if any(k in err_u for k in ("CHAT_WRITE_FORBIDDEN", "CHANNEL_PRIVATE", "USER_PRIVACY_RESTRICTED", "INPUT_USER_DEACTIVATED", "USER_IS_BLOCKED")):
                         try:
                             cfgx = get_group_ads_cfg(uid)
@@ -12124,7 +12167,7 @@ async def _execute_mk_channel_ads(cb: CallbackQuery, uid: int):
                 if uid in MK_CADS_STOP:
                     break
                 try:
-                    await _send_telethon_payload(
+                    ok, err = await _send_telethon_payload(
                         client,
                         peer,
                         msg_type,
@@ -12134,8 +12177,19 @@ async def _execute_mk_channel_ads(cb: CallbackQuery, uid: int):
                         file_name=file_name,
                         flags=flags,
                     )
-                    ok_one = True
-                    break
+                    if ok:
+                        ok_one = True
+                        break
+                    else:
+                        err_u = str(err or "").upper()
+                        if any(k in err_u for k in ("CHAT_WRITE_FORBIDDEN", "CHANNEL_PRIVATE", "USER_PRIVACY_RESTRICTED", "INPUT_USER_DEACTIVATED", "USER_IS_BLOCKED")):
+                            try:
+                                cfgx = get_channel_ads_cfg(uid)
+                                cfgx["auto"]["last_error"] = err_u.capitalize().replace("_", " ")[:120]
+                                save_channel_ads_cfg(uid, cfgx)
+                            except Exception:
+                                pass
+                        break
                 except FloodWaitError as fw:
                     wait_s = min(int(fw.seconds) + 1, 60)
                     for _ in range(wait_s):
@@ -12153,7 +12207,6 @@ async def _execute_mk_channel_ads(cb: CallbackQuery, uid: int):
                             continue
                         except Exception:
                             break
-                    # Permission / access errors: log and skip this group
                     if any(k in err_u for k in ("CHAT_WRITE_FORBIDDEN", "CHANNEL_PRIVATE", "USER_PRIVACY_RESTRICTED", "INPUT_USER_DEACTIVATED", "USER_IS_BLOCKED")):
                         try:
                             cfgx = get_channel_ads_cfg(uid)
@@ -12343,7 +12396,7 @@ async def _run_auto_ca_round(bot: Bot, uid: int) -> tuple[str, int, int, int]:
                 if load_settings()["paused"] or is_user_paused(uid) or uid in MK_CADS_STOP:
                     break
                 try:
-                    await _send_telethon_payload(
+                    ok, err = await _send_telethon_payload(
                         client,
                         peer,
                         msg_type,
@@ -12353,8 +12406,19 @@ async def _run_auto_ca_round(bot: Bot, uid: int) -> tuple[str, int, int, int]:
                         file_name=file_name,
                         flags=flags,
                     )
-                    ok_one = True
-                    break
+                    if ok:
+                        ok_one = True
+                        break
+                    else:
+                        err_u = str(err or "").upper()
+                        if any(k in err_u for k in ("CHAT_WRITE_FORBIDDEN", "CHANNEL_PRIVATE", "USER_PRIVACY_RESTRICTED", "INPUT_USER_DEACTIVATED", "USER_IS_BLOCKED")):
+                            try:
+                                cfgx = get_channel_ads_cfg(uid)
+                                cfgx["auto"]["last_error"] = err_u.capitalize().replace("_", " ")[:120]
+                                save_channel_ads_cfg(uid, cfgx)
+                            except Exception:
+                                pass
+                        break
                 except FloodWaitError as fw:
                     wait_s = min(int(fw.seconds) + 1, 60)
                     for _ in range(wait_s):
@@ -12372,7 +12436,6 @@ async def _run_auto_ca_round(bot: Bot, uid: int) -> tuple[str, int, int, int]:
                             continue
                         except Exception:
                             break
-                    # Permission / access errors: log and skip this group
                     if any(k in err_u for k in ("CHAT_WRITE_FORBIDDEN", "CHANNEL_PRIVATE", "USER_PRIVACY_RESTRICTED", "INPUT_USER_DEACTIVATED", "USER_IS_BLOCKED")):
                         try:
                             cfgx = get_channel_ads_cfg(uid)
@@ -12896,7 +12959,7 @@ async def _execute_mk_advance_ads(cb: CallbackQuery, uid: int):
         # Fallback: re-send the captured content as a copy
         if not ok_one:
             try:
-                await _send_telethon_payload(
+                ok, err = await _send_telethon_payload(
                     client,
                     peer,
                     msg_type,
@@ -12906,7 +12969,12 @@ async def _execute_mk_advance_ads(cb: CallbackQuery, uid: int):
                     file_name=file_name,
                     flags=flags,
                 )
-                ok_one = True
+                if ok:
+                    ok_one = True
+                else:
+                    err_u = str(err or "").upper()
+                    if any(k in err_u for k in ("CHAT_WRITE_FORBIDDEN", "CHANNEL_PRIVATE", "USER_PRIVACY_RESTRICTED", "INPUT_USER_DEACTIVATED", "USER_IS_BLOCKED")):
+                        pass
             except FloodWaitError as fw:
                 wait_s = min(int(fw.seconds) + 1, 60)
                 for _ in range(wait_s):

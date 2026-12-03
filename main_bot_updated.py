@@ -7095,7 +7095,6 @@ async def _send_telethon_payload(
     NEVER raises (except FloodWaitError for rate limiting). Returns (ok: bool, error: str|None).
     The photo/caption ALWAYS sends — entities are stripped on any error.
     """
-    from io import BytesIO
 
     # ── Top-level safety net: ANY unexpected error returns (False, error) ──
     try:
@@ -7221,7 +7220,7 @@ async def _send_telethon_payload_inner(
                 raise
             except Exception:
                 try:
-                        await _send_media_once(None, None)
+                    await _send_media_once(None, None)
                 except FloodWaitError:
                     raise
                 except Exception as ex2:

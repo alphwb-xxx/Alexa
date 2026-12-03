@@ -1266,7 +1266,7 @@ MAX_TEXT_LEN = 4096
 MAX_CAPTION_LEN = 1024
 
 def utf16_len(s: str) -> int:
-    return len(s.encode("utf-16-le")) // 2 if s else 0
+    return sum(2 if ord(ch) > 0xFFFF else 1 for ch in s) if s else 0
 
 def _py_to_utf16_map(s: str) -> list[int]:
     m = [0] * (len(s) + 1)

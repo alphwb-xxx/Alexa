@@ -7096,6 +7096,32 @@ async def _send_telethon_payload(
     The photo/caption ALWAYS sends — entities are stripped on any error.
     """
     from io import BytesIO
+
+    # ── Top-level safety net: ANY unexpected error returns (False, error) ──
+    try:
+        return await _send_telethon_payload_inner(
+            client, target, msg_type, text, tele_entities,
+            photo_bytes, photo_path, file_name, reply_to, flags,
+        )
+    except FloodWaitError:
+        raise
+    except Exception as ex:
+        return False, "sender_error: " + str(ex)[:120]
+
+
+async def _send_telethon_payload_inner(
+    client,
+    target,
+    msg_type: str,
+    text: str,
+    tele_entities=None,
+    photo_bytes: bytes = None,
+    photo_path: str = None,
+    file_name: str = None,
+    reply_to: int = None,
+    flags: dict = None,
+):
+    """Inner sender — all exceptions propagate to the outer safety net."""
     if flags is None:
         flags = {"force_caption_split": False, "strip_custom_emoji": False}
 
@@ -7150,7 +7176,10 @@ async def _send_telethon_payload(
             return
         except Exception:
             kw.pop("formatting_entities", None)
-            await client.send_message(target, t_val, **kw)
+            try:
+                await client.send_message(target, t_val, **kw)
+            except Exception:
+                raise RuntimeError("send_text_failed")
 
     if is_media and raw_bytes:
         # ── MEDIA: send with FULL formatting entities first (styles render) ──
@@ -10004,12 +10033,25 @@ async def _execute_mk_group_ads(cb: CallbackQuery, uid: int):
             kind = g.get("kind") or "channel"
             gtitle = g.get("title") or str(gid)
 
-            if kind == "channel" and ah:
-                peer = InputPeerChannel(gid, ah)
-            elif kind == "chat":
-                peer = PeerChat(gid)
-            else:
-                peer = g.get("username") or gid
+            # ── Resolve a real Telethon peer so channels without access_hash still work ──
+            peer = None
+            try:
+                if kind == "channel" and ah:
+                    peer = await client.get_entity(InputPeerChannel(gid, ah))
+                elif kind == "chat":
+                    peer = await client.get_entity(PeerChat(gid))
+                else:
+                    peer = await client.get_entity(g.get("username") or int(gid))
+            except Exception:
+                peer = None
+            if peer is None:
+                # Fallback to raw identifier (may still fail for channels w/o access_hash)
+                if kind == "channel" and ah:
+                    peer = InputPeerChannel(gid, ah)
+                elif kind == "chat":
+                    peer = PeerChat(gid)
+                else:
+                    peer = g.get("username") or gid
 
             ok_one = False
             for attempt in range(2):
@@ -10241,12 +10283,24 @@ async def _run_auto_ga_round(bot: Bot, uid: int) -> tuple[str, int, int, int]:
             gid = int(g["id"])
             ah = int(g.get("access_hash") or 0)
             kind = g.get("kind") or "channel"
-            if kind == "channel" and ah:
-                peer = InputPeerChannel(gid, ah)
-            elif kind == "chat":
-                peer = PeerChat(gid)
-            else:
-                peer = g.get("username") or gid
+            # ── Resolve a real Telethon peer so channels without access_hash still work ──
+            peer = None
+            try:
+                if kind == "channel" and ah:
+                    peer = await client.get_entity(InputPeerChannel(gid, ah))
+                elif kind == "chat":
+                    peer = await client.get_entity(PeerChat(gid))
+                else:
+                    peer = await client.get_entity(g.get("username") or int(gid))
+            except Exception:
+                peer = None
+            if peer is None:
+                if kind == "channel" and ah:
+                    peer = InputPeerChannel(gid, ah)
+                elif kind == "chat":
+                    peer = PeerChat(gid)
+                else:
+                    peer = g.get("username") or gid
 
             ok_one = False
             for attempt in range(2):
@@ -12160,7 +12214,17 @@ async def _execute_mk_channel_ads(cb: CallbackQuery, uid: int):
             cid = int(c["id"])
             ah = int(c.get("access_hash") or 0)
             ctitle = c.get("title") or str(cid)
-            peer = InputPeerChannel(cid, ah) if ah else cid
+            # ── Resolve a real Telethon peer so channels without access_hash still work ──
+            peer = None
+            try:
+                if ah:
+                    peer = await client.get_entity(InputPeerChannel(cid, ah))
+                else:
+                    peer = await client.get_entity(int(cid))
+            except Exception:
+                peer = None
+            if peer is None:
+                peer = InputPeerChannel(cid, ah) if ah else cid
 
             ok_one = False
             for attempt in range(2):
@@ -12389,7 +12453,17 @@ async def _run_auto_ca_round(bot: Bot, uid: int) -> tuple[str, int, int, int]:
             c = channels[idx]
             cid = int(c["id"])
             ah = int(c.get("access_hash") or 0)
-            peer = InputPeerChannel(cid, ah) if ah else cid
+            # ── Resolve a real Telethon peer so channels without access_hash still work ──
+            peer = None
+            try:
+                if ah:
+                    peer = await client.get_entity(InputPeerChannel(cid, ah))
+                else:
+                    peer = await client.get_entity(int(cid))
+            except Exception:
+                peer = None
+            if peer is None:
+                peer = InputPeerChannel(cid, ah) if ah else cid
 
             ok_one = False
             for attempt in range(2):
@@ -12941,12 +13015,24 @@ async def _execute_mk_advance_ads(cb: CallbackQuery, uid: int):
         ah = int(g.get("access_hash") or 0)
         kind = g.get("kind") or "channel"
         gtitle = g.get("title") or str(gid)
-        if kind == "channel" and ah:
-            peer = InputPeerChannel(gid, ah)
-        elif kind == "chat":
-            peer = PeerChat(gid)
-        else:
-            peer = g.get("username") or gid
+        # ── Resolve a real Telethon peer so channels without access_hash still work ──
+        peer = None
+        try:
+            if kind == "channel" and ah:
+                peer = await client.get_entity(InputPeerChannel(gid, ah))
+            elif kind == "chat":
+                peer = await client.get_entity(PeerChat(gid))
+            else:
+                peer = await client.get_entity(g.get("username") or int(gid))
+        except Exception:
+            peer = None
+        if peer is None:
+            if kind == "channel" and ah:
+                peer = InputPeerChannel(gid, ah)
+            elif kind == "chat":
+                peer = PeerChat(gid)
+            else:
+                peer = g.get("username") or gid
 
         ok_one = False
         # Prefer a real forward (preserves "Forwarded from" header & username)

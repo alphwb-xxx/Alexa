@@ -7137,6 +7137,15 @@ async def _send_telethon_payload(
                 "CHAT_WRITE_FORBIDDEN", "YOU_BLOCKED_USER"
             )):
                 raise
+            # Entity/offset errors on media captions: retry without formatting entities
+            if any(k in err_u for k in ("ENTITY", "OFFSET", "INVALID_ENTITY", "MESSAGE_ENTITY")):
+                kw.pop("formatting_entities", None)
+                bio2 = BytesIO(raw_bytes)
+                bio2.name = media_name
+                kw.pop("force_document", None)
+                kw.pop("supports_streaming", None)
+                await client.send_file(target, bio2, **kw)
+                return
             bio2 = BytesIO(raw_bytes)
             bio2.name = media_name
             kw.pop("force_document", None)
@@ -7147,7 +7156,15 @@ async def _send_telethon_payload(
         kw = {"formatting_entities": t_ents}
         if rto:
             kw["reply_to"] = rto
-        await client.send_message(target, t_val, **kw)
+        try:
+            await client.send_message(target, t_val, **kw)
+        except Exception as ex:
+            err_u = str(ex).upper()
+            if any(k in err_u for k in ("ENTITY", "OFFSET", "INVALID_ENTITY", "MESSAGE_ENTITY")):
+                kw.pop("formatting_entities", None)
+                await client.send_message(target, t_val, **kw)
+            else:
+                raise
 
     if is_media and raw_bytes:
         if not flags.get("force_caption_split"):
@@ -8917,8 +8934,23 @@ def prepare_ad_payload(uid: int, text: str, raw_ents: list):
 
     Same plain footer for every user (Free & Pro) — no premium emoji, no star.
     Returns (footer_text, footer_entities) ready for Telethon.
+    Entity offsets are clamped to the text length so custom-font/formatting
+    entities in photo captions never exceed the payload bounds.
     """
     ents = [dict(e) for e in (raw_ents or [])]
+    text_len = utf16_len(text)
+    for e in ents:
+        try:
+            off = int(e.get("offset", 0))
+            ln = int(e.get("length", 0))
+            if off > text_len:
+                e["offset"] = text_len
+                e["length"] = 0
+            elif off + ln > text_len:
+                e["length"] = max(0, text_len - off)
+        except Exception:
+            e["offset"] = 0
+            e["length"] = 0
     return text + AD_FOOTER_TEXT, ents
 
 

@@ -10009,8 +10009,12 @@ async def _execute_mk_group_ads(cb: CallbackQuery, uid: int):
                 return await safe_edit(cb, _err("Ad Media Missing",
                     "<b>Please tap Edit Ad Message to re-upload your ad media.</b>"),
                     kb_mk_gads(uid))
-            with open(media_path, "rb") as fh:
-                photo_bytes = fh.read()
+            try:
+                with open(media_path, "rb") as fh:
+                    photo_bytes = fh.read()
+            except Exception as ex:
+                print(f"[guard] failed to read ad media for uid={uid}: {str(ex)[:120]}")
+                photo_bytes = None
 
         client = await get_client(uid)
         if not client:
@@ -10035,10 +10039,17 @@ async def _execute_mk_group_ads(cb: CallbackQuery, uid: int):
                 stop_note = "Stopped by user." if uid in MK_GA_STOP else "Paused by admin."
                 break
 
-            gid = int(g["id"])
-            ah = int(g.get("access_hash") or 0)
-            kind = g.get("kind") or "channel"
-            gtitle = g.get("title") or str(gid)
+            # ── Per-group safety net: any error marks this group failed ──
+            try:
+                gid = int(g["id"])
+                ah = int(g.get("access_hash") or 0)
+                kind = g.get("kind") or "channel"
+                gtitle = g.get("title") or str(gid)
+            except Exception as ex:
+                last_err = str(ex)[:120]
+                failed += 1
+                print(f"[guard] group {idx} config error for uid={uid}: {str(ex)[:120]}")
+                continue
 
             # ── Resolve a real Telethon peer so channels without access_hash still work ──
             peer = None

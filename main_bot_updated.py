@@ -7122,6 +7122,7 @@ async def _send_telethon_payload_inner(
     flags: dict = None,
 ):
     """Inner sender — all exceptions propagate to the outer safety net."""
+    from io import BytesIO
     if flags is None:
         flags = {"force_caption_split": False, "strip_custom_emoji": False}
 

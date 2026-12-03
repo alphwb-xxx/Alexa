@@ -9750,16 +9750,17 @@ def build_mk_gads_progress(sent: int, failed: int, slowmode: int, total: int, cu
         f"{emo('gear','⚙️')} <b>Auto FloodWait protection active...</b>"
     )
 
-def build_mk_gads_done(sent: int, failed: int, slowmode: int, total: int, stopped: bool = False, note: str = None):
+def build_mk_gads_done(sent: int, failed: int, slowmode: int, total: int, stopped: bool = False, note: str = None, last_err: str = None):
     title = "GROUP ADS STOPPED" if stopped else "GROUP ADS COMPLETE"
     extra = f"\n{emo('fire','⚠️')} <b>Note:</b> {html.escape(note)}" if note else ""
+    err_line = f"\n{emo('fire','❌')} <b>Last error:</b> <code>{html.escape(last_err)}</code>" if last_err else ""
     return _q(
         f"{emo('check','✅')} <b>{title}</b>\n{SEP}\n"
         f"{emo('globe','🌐')} <b>Total Target Groups:</b> <code>{total}</code>\n"
         f"{emo('check','✅')} <b>Successfully Posted:</b> <code>{sent}</code>\n"
         f"{emo('fire','⚠️')} <b>Skipped / Failed:</b> <code>{failed}</code>"
         + (f" (<code>{slowmode}</code> slowmode)" if slowmode else "")
-        + f"{extra}\n{SEP}\n"
+        + err_line + extra + f"\n{SEP}\n"
         f"{emo('gem','💎')} <b>Powered by your connected Telegram account.</b>"
     )
 
@@ -10017,6 +10018,7 @@ async def _execute_mk_group_ads(cb: CallbackQuery, uid: int):
         slowmode = 0
         stopped = False
         stop_note = None
+        last_err = None
         flags = {"force_caption_split": False, "strip_custom_emoji": False}
         last_edit = asyncio.get_event_loop().time()
 
@@ -10076,6 +10078,7 @@ async def _execute_mk_group_ads(cb: CallbackQuery, uid: int):
                         ok_one = True
                         break
                     else:
+                        last_err = str(err or "unknown error")[:120]
                         err_u = str(err or "").upper()
                         if any(k in err_u for k in ("CHAT_WRITE_FORBIDDEN", "CHANNEL_PRIVATE", "USER_PRIVACY_RESTRICTED", "INPUT_USER_DEACTIVATED", "USER_IS_BLOCKED")):
                             try:
@@ -10095,6 +10098,7 @@ async def _execute_mk_group_ads(cb: CallbackQuery, uid: int):
                     slowmode += 1
                     break
                 except Exception as ex:
+                    last_err = str(ex)[:120]
                     err_u = str(ex).upper()
                     if attempt == 0 and ("INVALID" in err_u or "CHANNEL_INVALID" in err_u or "PEER_ID_INVALID" in err_u) and not any(k in err_u for k in ("ENTITY", "OFFSET", "INVALID_ENTITY", "MESSAGE_ENTITY")):
                         try:
@@ -10139,7 +10143,7 @@ async def _execute_mk_group_ads(cb: CallbackQuery, uid: int):
 
         await safe_edit(
             cb,
-            build_mk_gads_done(sent, failed, slowmode, total, stopped=stopped, note=stop_note),
+            build_mk_gads_done(sent, failed, slowmode, total, stopped=stopped, note=stop_note, last_err=last_err),
             kb_mk_gads(uid),
         )
     except Exception as ex:
@@ -10329,6 +10333,7 @@ async def _run_auto_ga_round(bot: Bot, uid: int) -> tuple[str, int, int, int]:
                         ok_one = True
                         break
                     else:
+                        last_err = str(err or "unknown error")[:120]
                         err_u = str(err or "").upper()
                         if any(k in err_u for k in ("CHAT_WRITE_FORBIDDEN", "CHANNEL_PRIVATE", "USER_PRIVACY_RESTRICTED", "INPUT_USER_DEACTIVATED", "USER_IS_BLOCKED")):
                             try:
@@ -10348,6 +10353,7 @@ async def _run_auto_ga_round(bot: Bot, uid: int) -> tuple[str, int, int, int]:
                     slowmode += 1
                     break
                 except Exception as ex:
+                    last_err = str(ex)[:120]
                     err_u = str(ex).upper()
                     if attempt == 0 and ("INVALID" in err_u or "CHANNEL_INVALID" in err_u or "PEER_ID_INVALID" in err_u) and not any(k in err_u for k in ("ENTITY", "OFFSET", "INVALID_ENTITY", "MESSAGE_ENTITY")):
                         try:
@@ -12208,6 +12214,7 @@ async def _execute_mk_channel_ads(cb: CallbackQuery, uid: int):
         slowmode = 0
         stopped = False
         stop_note = None
+        last_err = None
         flags = {"force_caption_split": False, "strip_custom_emoji": False}
         last_edit = asyncio.get_event_loop().time()
 
@@ -12253,6 +12260,7 @@ async def _execute_mk_channel_ads(cb: CallbackQuery, uid: int):
                         ok_one = True
                         break
                     else:
+                        last_err = str(err or "unknown error")[:120]
                         err_u = str(err or "").upper()
                         if any(k in err_u for k in ("CHAT_WRITE_FORBIDDEN", "CHANNEL_PRIVATE", "USER_PRIVACY_RESTRICTED", "INPUT_USER_DEACTIVATED", "USER_IS_BLOCKED")):
                             try:
@@ -12272,6 +12280,7 @@ async def _execute_mk_channel_ads(cb: CallbackQuery, uid: int):
                     slowmode += 1
                     break
                 except Exception as ex:
+                    last_err = str(ex)[:120]
                     err_u = str(ex).upper()
                     if attempt == 0 and ("INVALID" in err_u or "CHANNEL_INVALID" in err_u or "PEER_ID_INVALID" in err_u) and not any(k in err_u for k in ("ENTITY", "OFFSET", "INVALID_ENTITY", "MESSAGE_ENTITY")):
                         try:
@@ -12492,6 +12501,7 @@ async def _run_auto_ca_round(bot: Bot, uid: int) -> tuple[str, int, int, int]:
                         ok_one = True
                         break
                     else:
+                        last_err = str(err or "unknown error")[:120]
                         err_u = str(err or "").upper()
                         if any(k in err_u for k in ("CHAT_WRITE_FORBIDDEN", "CHANNEL_PRIVATE", "USER_PRIVACY_RESTRICTED", "INPUT_USER_DEACTIVATED", "USER_IS_BLOCKED")):
                             try:
@@ -12511,6 +12521,7 @@ async def _run_auto_ca_round(bot: Bot, uid: int) -> tuple[str, int, int, int]:
                     slowmode += 1
                     break
                 except Exception as ex:
+                    last_err = str(ex)[:120]
                     err_u = str(ex).upper()
                     if attempt == 0 and ("INVALID" in err_u or "CHANNEL_INVALID" in err_u or "PEER_ID_INVALID" in err_u) and not any(k in err_u for k in ("ENTITY", "OFFSET", "INVALID_ENTITY", "MESSAGE_ENTITY")):
                         try:
@@ -13007,6 +13018,7 @@ async def _execute_mk_advance_ads(cb: CallbackQuery, uid: int):
     failed = 0
     stopped = False
     stop_note = None
+    last_err = None
     flags = {"force_caption_split": False, "strip_custom_emoji": False}
     last_edit = asyncio.get_event_loop().time()
     MK_GA_STOP.discard(uid)
@@ -13070,6 +13082,7 @@ async def _execute_mk_advance_ads(cb: CallbackQuery, uid: int):
                 if ok:
                     ok_one = True
                 else:
+                    last_err = str(err or "unknown error")[:120]
                     err_u = str(err or "").upper()
                     if any(k in err_u for k in ("CHAT_WRITE_FORBIDDEN", "CHANNEL_PRIVATE", "USER_PRIVACY_RESTRICTED", "INPUT_USER_DEACTIVATED", "USER_IS_BLOCKED")):
                         pass
@@ -13109,7 +13122,7 @@ async def _execute_mk_advance_ads(cb: CallbackQuery, uid: int):
     latest = get_advance_ads_cfg(uid)
     await safe_edit(
         cb,
-        build_mk_gads_done(sent, failed, 0, total, stopped=stopped, note=stop_note),
+        build_mk_gads_done(sent, failed, 0, total, stopped=stopped, note=stop_note, last_err=last_err),
         kb_mk_adv(uid),
     )
     return latest

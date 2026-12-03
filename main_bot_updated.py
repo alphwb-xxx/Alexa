@@ -10038,6 +10038,8 @@ async def _execute_mk_group_ads(cb: CallbackQuery, uid: int):
             try:
                 if kind == "channel" and ah:
                     peer = await client.get_entity(InputPeerChannel(gid, ah))
+                elif kind == "channel":
+                    peer = await client.get_entity(PeerChannel(gid))
                 elif kind == "chat":
                     peer = await client.get_entity(PeerChat(gid))
                 else:
@@ -10048,6 +10050,8 @@ async def _execute_mk_group_ads(cb: CallbackQuery, uid: int):
                 # Fallback to raw identifier (may still fail for channels w/o access_hash)
                 if kind == "channel" and ah:
                     peer = InputPeerChannel(gid, ah)
+                elif kind == "channel":
+                    peer = PeerChannel(gid)
                 elif kind == "chat":
                     peer = PeerChat(gid)
                 else:
@@ -10288,6 +10292,8 @@ async def _run_auto_ga_round(bot: Bot, uid: int) -> tuple[str, int, int, int]:
             try:
                 if kind == "channel" and ah:
                     peer = await client.get_entity(InputPeerChannel(gid, ah))
+                elif kind == "channel":
+                    peer = await client.get_entity(PeerChannel(gid))
                 elif kind == "chat":
                     peer = await client.get_entity(PeerChat(gid))
                 else:
@@ -10297,6 +10303,8 @@ async def _run_auto_ga_round(bot: Bot, uid: int) -> tuple[str, int, int, int]:
             if peer is None:
                 if kind == "channel" and ah:
                     peer = InputPeerChannel(gid, ah)
+                elif kind == "channel":
+                    peer = PeerChannel(gid)
                 elif kind == "chat":
                     peer = PeerChat(gid)
                 else:
@@ -12220,11 +12228,11 @@ async def _execute_mk_channel_ads(cb: CallbackQuery, uid: int):
                 if ah:
                     peer = await client.get_entity(InputPeerChannel(cid, ah))
                 else:
-                    peer = await client.get_entity(int(cid))
+                    peer = await client.get_entity(PeerChannel(cid))
             except Exception:
                 peer = None
             if peer is None:
-                peer = InputPeerChannel(cid, ah) if ah else cid
+                peer = InputPeerChannel(cid, ah) if ah else PeerChannel(cid)
 
             ok_one = False
             for attempt in range(2):
@@ -12459,11 +12467,11 @@ async def _run_auto_ca_round(bot: Bot, uid: int) -> tuple[str, int, int, int]:
                 if ah:
                     peer = await client.get_entity(InputPeerChannel(cid, ah))
                 else:
-                    peer = await client.get_entity(int(cid))
+                    peer = await client.get_entity(PeerChannel(cid))
             except Exception:
                 peer = None
             if peer is None:
-                peer = InputPeerChannel(cid, ah) if ah else cid
+                peer = InputPeerChannel(cid, ah) if ah else PeerChannel(cid)
 
             ok_one = False
             for attempt in range(2):
@@ -13020,6 +13028,8 @@ async def _execute_mk_advance_ads(cb: CallbackQuery, uid: int):
         try:
             if kind == "channel" and ah:
                 peer = await client.get_entity(InputPeerChannel(gid, ah))
+            elif kind == "channel":
+                peer = await client.get_entity(PeerChannel(gid))
             elif kind == "chat":
                 peer = await client.get_entity(PeerChat(gid))
             else:
@@ -13029,6 +13039,8 @@ async def _execute_mk_advance_ads(cb: CallbackQuery, uid: int):
         if peer is None:
             if kind == "channel" and ah:
                 peer = InputPeerChannel(gid, ah)
+            elif kind == "channel":
+                peer = PeerChannel(gid)
             elif kind == "chat":
                 peer = PeerChat(gid)
             else:

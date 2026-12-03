@@ -7085,15 +7085,23 @@ async def _send_telethon_payload(
     flags: dict = None,
 ):
     """Unified single-message sender supporting Text, Photo, Video, Animation/GIF, Document
-    with full Premium Emojis, Quotes (normal & expandable), Bold, Italic, Spoiler, Links, etc.
-    Includes automatic PREMIUM_ACCOUNT_REQUIRED & CAPTION_TOO_LONG fallback.
+    with full Premium Emojis, Quotes, Bold, Italic, Spoiler, Links, etc.
+
+    Bulletproof: ANY entity/formatting/custom-font error falls back to plain
+    text/media so the ad ALWAYS goes through even if Telegram rejects the
+    formatting entities.
     """
     from io import BytesIO
     if flags is None:
         flags = {"force_caption_split": False, "strip_custom_emoji": False}
 
     strip_ce = bool(flags.get("strip_custom_emoji", False))
-    ents_full = _clone_entities(tele_entities, strip_custom_emoji=strip_ce)
+
+    # Clone entities safely — never let entity processing crash the send
+    try:
+        ents_full = _clone_entities(tele_entities, strip_custom_emoji=strip_ce)
+    except Exception:
+        ents_full = None
 
     is_media = msg_type in ("photo", "video", "animation", "document")
     raw_bytes = photo_bytes
@@ -7126,31 +7134,16 @@ async def _send_telethon_payload(
             kw["reply_to"] = reply_to
         try:
             await client.send_file(target, bio, **kw)
+            return
         except FloodWaitError:
             raise
-        except Exception as ex:
-            err_u = str(ex).upper()
-            if any(k in err_u for k in (
-                "CAPTION_TOO_LONG", "MESSAGE_TOO_LONG",
-                "PREMIUM_ACCOUNT_REQUIRED", "USER_IS_BLOCKED",
-                "PEER_FLOOD", "USER_PRIVACY", "INPUT_USER_DEACTIVATED",
-                "CHAT_WRITE_FORBIDDEN", "YOU_BLOCKED_USER"
-            )):
-                raise
-            # Entity/offset errors on media captions: retry without formatting entities
-            if any(k in err_u for k in ("ENTITY", "OFFSET", "INVALID_ENTITY", "MESSAGE_ENTITY")):
-                kw.pop("formatting_entities", None)
-                bio2 = BytesIO(raw_bytes)
-                bio2.name = media_name
-                kw.pop("force_document", None)
-                kw.pop("supports_streaming", None)
-                await client.send_file(target, bio2, **kw)
-                return
-            bio2 = BytesIO(raw_bytes)
-            bio2.name = media_name
+        except Exception:
+            # ALWAYS retry without formatting entities — fixes custom font/caption failures
+            kw.pop("formatting_entities", None)
             kw.pop("force_document", None)
             kw.pop("supports_streaming", None)
-            kw.pop("formatting_entities", None)  # always strip formatting on fallback
+            bio2 = BytesIO(raw_bytes)
+            bio2.name = media_name
             await client.send_file(target, bio2, **kw)
 
     async def _send_text_once(t_val, t_ents, rto=None):
@@ -7159,13 +7152,10 @@ async def _send_telethon_payload(
             kw["reply_to"] = rto
         try:
             await client.send_message(target, t_val, **kw)
-        except Exception as ex:
-            err_u = str(ex).upper()
-            if any(k in err_u for k in ("ENTITY", "OFFSET", "INVALID_ENTITY", "MESSAGE_ENTITY")):
-                kw.pop("formatting_entities", None)
-                await client.send_message(target, t_val, **kw)
-            else:
-                raise
+            return
+        except Exception:
+            kw.pop("formatting_entities", None)
+            await client.send_message(target, t_val, **kw)
 
     if is_media and raw_bytes:
         if not flags.get("force_caption_split"):
@@ -7174,27 +7164,39 @@ async def _send_telethon_payload(
                 return
             except FloodWaitError:
                 raise
-            except Exception as ex:
-                err_u = str(ex).upper()
-                if "PREMIUM_ACCOUNT_REQUIRED" in err_u and not strip_ce:
-                    flags["strip_custom_emoji"] = True
-                    ents_full = _clone_entities(tele_entities, strip_custom_emoji=True)
-                    await _send_media_once(text or "", ents_full)
+            except Exception:
+                # Entity/caption error: retry with plain caption, no formatting
+                try:
+                    await _send_media_once(text or "", None)
                     return
-                if "CAPTION_TOO_LONG" in err_u:
-                    flags["force_caption_split"] = True
-                else:
+                except Exception:
                     raise
 
-        parts = split_message(text or "", ents_full, MAX_CAPTION_LEN)
+        # Caption split path (caption too long)
+        try:
+            parts = split_message(text or "", ents_full, MAX_CAPTION_LEN)
+        except Exception:
+            parts = [(text or "", None)]
+
         first_text, first_ents = parts[0]
-        await _send_media_once(first_text, first_ents)
+        try:
+            await _send_media_once(first_text, first_ents)
+        except Exception:
+            await _send_media_once(first_text, None)
         for t, ents in parts[1:]:
             if t:
-                await _send_text_once(t, ents)
+                try:
+                    await _send_text_once(t, ents)
+                except Exception:
+                    await _send_text_once(t, None)
         return
 
-    parts = split_message(text or "", ents_full, MAX_TEXT_LEN)
+    # Text only
+    try:
+        parts = split_message(text or "", ents_full, MAX_TEXT_LEN)
+    except Exception:
+        parts = [(text or "", None)]
+
     for idx, (t, ents) in enumerate(parts):
         if not t:
             continue
@@ -7203,14 +7205,8 @@ async def _send_telethon_payload(
             await _send_text_once(t, ents, rto=rto)
         except FloodWaitError:
             raise
-        except Exception as ex:
-            err_u = str(ex).upper()
-            if "PREMIUM_ACCOUNT_REQUIRED" in err_u and not flags.get("strip_custom_emoji"):
-                flags["strip_custom_emoji"] = True
-                ents2 = _clone_entities(ents, strip_custom_emoji=True)
-                await _send_text_once(t, ents2, rto=rto)
-            else:
-                raise
+        except Exception:
+            await _send_text_once(t, None, rto=rto)
 
 async def stop_auto_reply(uid: int, disable_flag: bool = False):
     uid = int(uid)

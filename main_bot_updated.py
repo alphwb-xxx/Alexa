@@ -7182,17 +7182,21 @@ async def _send_telethon_payload_inner(
                 raise RuntimeError("send_text_failed")
 
     if is_media and raw_bytes:
-        # ── MEDIA: send with FULL formatting entities first (styles render) ──
-        if not flags.get("force_caption_split"):
+        caption = text or ""
+        caption_len = utf16_len(caption)
+
+        if caption_len <= MAX_CAPTION_LEN:
+            # ── Caption fits in one photo message ──
+            # Try with full entities first (styles render)
             try:
-                await _send_media_once(text or "", ents_full)
+                await _send_media_once(caption, ents_full)
                 return True, None
             except FloodWaitError:
                 raise
             except Exception:
-                # Any error: retry with plain caption (styles lost, photo sends)
+                # Entity/premium error: retry with plain caption (styles lost, photo sends)
                 try:
-                    await _send_media_once(text or "", None)
+                    await _send_media_once(caption, None)
                     return True, None
                 except Exception:
                     # Last resort: media with no caption at all
@@ -7201,44 +7205,45 @@ async def _send_telethon_payload_inner(
                         return True, None
                     except Exception as ex2:
                         return False, str(ex2)[:120]
-
-        # Caption split path (caption too long)
-        try:
-            parts = split_message(text or "", ents_full, MAX_CAPTION_LEN)
-        except Exception:
-            parts = [(text or "", None)]
-
-        first_text, first_ents = parts[0]
-        try:
-            await _send_media_once(first_text, first_ents)
-        except FloodWaitError:
-            raise
-        except Exception:
+        else:
+            # ── Caption too long for photo caption (1024 limit): split ──
+            # Send photo with first chunk as caption, rest as follow-up text messages
             try:
-                await _send_media_once(first_text, None)
+                parts = split_message(caption, ents_full, MAX_CAPTION_LEN)
+            except Exception:
+                parts = [(caption, None)]
+
+            first_text, first_ents = parts[0]
+            try:
+                await _send_media_once(first_text, first_ents)
             except FloodWaitError:
                 raise
             except Exception:
                 try:
-                    await _send_media_once(None, None)
-                except FloodWaitError:
-                    raise
-                except Exception as ex2:
-                    return False, str(ex2)[:120]
-        for (t, e) in parts[1:]:
-            if t:
-                try:
-                    await _send_text_once(t, e)
+                    await _send_media_once(first_text, None)
                 except FloodWaitError:
                     raise
                 except Exception:
                     try:
-                        await _send_text_once(t, None)
+                        await _send_media_once(None, None)
                     except FloodWaitError:
                         raise
                     except Exception as ex2:
                         return False, str(ex2)[:120]
-        return True, None
+            for (t, e) in parts[1:]:
+                if t:
+                    try:
+                        await _send_text_once(t, e)
+                    except FloodWaitError:
+                        raise
+                    except Exception:
+                        try:
+                            await _send_text_once(t, None)
+                        except FloodWaitError:
+                            raise
+                        except Exception as ex2:
+                            return False, str(ex2)[:120]
+            return True, None
 
     # ── TEXT ONLY: try entities, fall back to plain ──
     try:

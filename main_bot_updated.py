@@ -7197,7 +7197,7 @@ async def _send_telethon_payload_inner(
                 except Exception:
                     # Last resort: media with no caption at all
                     try:
-                        await _send_media_once(None)
+                        await _send_media_once(None, None)
                         return True, None
                     except Exception as ex2:
                         return False, str(ex2)[:120]
@@ -7220,7 +7220,7 @@ async def _send_telethon_payload_inner(
                 raise
             except Exception:
                 try:
-                    await _send_media_once(None)
+                        await _send_media_once(None, None)
                 except FloodWaitError:
                     raise
                 except Exception as ex2:

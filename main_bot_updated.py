@@ -1185,6 +1185,9 @@ def deserialize_telethon_entities(raw_entities):
             etype = e.get("type")
             off = int(e.get("offset", 0))
             ln = int(e.get("length", 0))
+            # Skip zero-length entities — Telethon rejects them and crashes the send
+            if ln <= 0:
+                continue
             if etype == "custom_emoji" and e.get("custom_emoji_id"):
                 result.append(MessageEntityCustomEmoji(offset=off, length=ln, document_id=int(e["custom_emoji_id"])))
             elif etype == "bold":
@@ -1275,6 +1278,8 @@ def _py_to_utf16_map(s: str) -> list[int]:
 
 def _clone_entity(e, new_offset, new_length):
     try:
+        if new_length <= 0:
+            return None
         if isinstance(e, MessageEntityCustomEmoji):
             return MessageEntityCustomEmoji(new_offset, new_length, e.document_id)
         if isinstance(e, MessageEntityTextUrl):
@@ -10017,6 +10022,15 @@ async def _execute_mk_group_ads(cb: CallbackQuery, uid: int):
                             continue
                         except Exception:
                             break
+                    # Permission / access errors: log and skip this group
+                    if any(k in err_u for k in ("CHAT_WRITE_FORBIDDEN", "CHANNEL_PRIVATE", "USER_PRIVACY_RESTRICTED", "INPUT_USER_DEACTIVATED", "USER_IS_BLOCKED")):
+                        try:
+                            cfgx = get_group_ads_cfg(uid)
+                            cfgx["auto"]["last_error"] = err_u.capitalize().replace("_", " ")[:120]
+                            save_group_ads_cfg(uid, cfgx)
+                        except Exception:
+                            pass
+                        break
                     if "SLOWMODE" in err_u:
                         slowmode += 1
                     break
@@ -10235,6 +10249,15 @@ async def _run_auto_ga_round(bot: Bot, uid: int) -> tuple[str, int, int, int]:
                             continue
                         except Exception:
                             break
+                    # Permission / access errors: log and skip this group
+                    if any(k in err_u for k in ("CHAT_WRITE_FORBIDDEN", "CHANNEL_PRIVATE", "USER_PRIVACY_RESTRICTED", "INPUT_USER_DEACTIVATED", "USER_IS_BLOCKED")):
+                        try:
+                            cfgx = get_group_ads_cfg(uid)
+                            cfgx["auto"]["last_error"] = err_u.capitalize().replace("_", " ")[:120]
+                            save_group_ads_cfg(uid, cfgx)
+                        except Exception:
+                            pass
+                        break
                     if "SLOWMODE" in err_u:
                         slowmode += 1
                     break
@@ -12130,6 +12153,15 @@ async def _execute_mk_channel_ads(cb: CallbackQuery, uid: int):
                             continue
                         except Exception:
                             break
+                    # Permission / access errors: log and skip this group
+                    if any(k in err_u for k in ("CHAT_WRITE_FORBIDDEN", "CHANNEL_PRIVATE", "USER_PRIVACY_RESTRICTED", "INPUT_USER_DEACTIVATED", "USER_IS_BLOCKED")):
+                        try:
+                            cfgx = get_channel_ads_cfg(uid)
+                            cfgx["auto"]["last_error"] = err_u.capitalize().replace("_", " ")[:120]
+                            save_channel_ads_cfg(uid, cfgx)
+                        except Exception:
+                            pass
+                        break
                     if "SLOWMODE" in err_u:
                         slowmode += 1
                     break
@@ -12340,6 +12372,15 @@ async def _run_auto_ca_round(bot: Bot, uid: int) -> tuple[str, int, int, int]:
                             continue
                         except Exception:
                             break
+                    # Permission / access errors: log and skip this group
+                    if any(k in err_u for k in ("CHAT_WRITE_FORBIDDEN", "CHANNEL_PRIVATE", "USER_PRIVACY_RESTRICTED", "INPUT_USER_DEACTIVATED", "USER_IS_BLOCKED")):
+                        try:
+                            cfgx = get_channel_ads_cfg(uid)
+                            cfgx["auto"]["last_error"] = err_u.capitalize().replace("_", " ")[:120]
+                            save_channel_ads_cfg(uid, cfgx)
+                        except Exception:
+                            pass
+                        break
                     if "SLOWMODE" in err_u:
                         slowmode += 1
                     break
@@ -12877,6 +12918,9 @@ async def _execute_mk_advance_ads(cb: CallbackQuery, uid: int):
             except Exception as ex:
                 err_u = str(ex).upper()
                 if "SLOWMODE" in err_u:
+                    break
+                # Permission / access errors: skip this group
+                if any(k in err_u for k in ("CHAT_WRITE_FORBIDDEN", "CHANNEL_PRIVATE", "USER_PRIVACY_RESTRICTED", "INPUT_USER_DEACTIVATED", "USER_IS_BLOCKED")):
                     break
 
         if ok_one:
